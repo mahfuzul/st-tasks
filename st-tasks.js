@@ -1,31 +1,57 @@
 #!/usr/bin/env node
-// st-tasks — check work packages assigned to me on OpenProject.
+// st-tasks — check and update the OpenProject work packages assigned to me.
 // `st` and `st-task` are aliases of `st-tasks`.
 //
-//   st-tasks                 open tasks assigned to me (NEW / UPDATED since last check are flagged)
-//   st-tasks --all           include closed tasks
-//   st-tasks -p pubportal    filter by project name (substring, case-insensitive)
-//   st-tasks -s progress     filter by status name (substring, case-insensitive)
-//   st-tasks --json          raw JSON output
-//   st-tasks show <id>       details, description and recent comments for one task
-//   st-tasks log [date]      my work log for today, yesterday or YYYY-MM-DD: time logged per task
-//   st-tasks log --miss      tasks I commented on or changed the status of with no time logged (slower); offers to log time
-//   st-tasks log --text      the same tasks as a plain "Working on:" list to paste into a status update
-//   st-tasks week [range]    time logged per project per day over a range; without one, this week
-//                            ranges: last, -2 (weeks back), a date (its week), 2026-11-02..2026-11-08
-//                            --tasks rows per task instead of per project; also --json, --text
-//   st-tasks log <id> 1h30m ["note"] [date] [--as qa]   log time (up to 8h; minutes 15m/30m/45m) on a task; default today, my usual activity
-//   st-tasks comment <id> "text"                        post a comment on a task
-//   st-tasks start <id>                                 Open -> In progress (with --force: from any status, assigned to me)
-//   st-tasks qa <id> [user]                             Open/In progress -> QA, assigned to <user>, asked for if left out (also: question, at_client)
-//   st-tasks close <id>                                 Open/In progress -> Closed (add --force to skip the status check)
-//   st-tasks open <id> [user]                           any status -> Open, assigned to <user> if given (--force: to me)
-//   st-tasks assign <id> [user]                         assign to <user> only, status unchanged; asked for if left out
-//   st-tasks -i                                         interactive mode: pick a task, choose an action, repeat
+// TASKS
+//   st                         open tasks assigned to me (NEW / UPD since the last check are flagged)
+//   st --all, -a               include closed tasks
+//   st -p pubportal            filter by project name (substring, case-insensitive)
+//   st -s progress             filter by status name (substring, case-insensitive)
+//   st --json                  raw JSON output
+//   st show <id>               details, description and the last 5 comments of one task
 //
-// On a terminal, anything left out (task id, user, comment text, log duration) is asked for:
-// arrow-key lists with type-to-filter for tasks and people, short prompts for the rest.
-// Esc cancels. Without a terminal these are strict usage errors, so scripts are unaffected.
+// TIME LOGGED
+//   st log [date]              my time logged on a day, per task (default today)
+//   st log --miss              tasks I commented on or changed the status of with no time logged (slower); offers to log time
+//   st log --text              the day's tasks as a plain "Working on:" list to paste into a status update
+//   st log --json              raw JSON output (with --miss: adds missingLogTime)
+//   st week [range]            my time per project per day; without a range, this week
+//   st week last               last week (-2: two weeks back; a date: the week containing it)
+//   st week 2026-11-02..2026-11-08   any range (also two words; either side of .. optional)
+//   st week --tasks, -t        rows per task instead of per project; also --json, --text
+//
+// LEADERBOARD (everyone's hours, ranked)
+//   st log leaderboard                         this year to date
+//   st log leaderboard 2025                    a whole year
+//   st log leaderboard today                   also yesterday, -3 (days ago), 2026-11-02
+//   st log leaderboard 2026-11-02..2026-11-13  a range; also "a b", in either order
+//   st log leaderboard 2026-11-01..            from a date to today
+//   st log leaderboard ..2026-03-31            from 1 Jan to a date
+//   st log leaderboard -7..today               the last week
+//   st log leaderboard --text                  "Name -> 1292.00 hours" list to paste into chat; also --json
+//   st log leaderboard --fresh                 ignore the cache (.leaderboard.json) and re-read the months
+//
+// WRITE (these change OpenProject immediately, without asking)
+//   st log <id> 1h30m ["note"] [date] [--as qa]   log time on a task: up to 8h, minutes 15m/30m/45m;
+//                                                 default today and my usual activity. Activities: project,
+//                                                 developer, senior, qa, design, other. Use -- before a note
+//                                                 that starts with a dash
+//   st comment <id> "text"     post a comment on a task
+//   st start <id>              Open -> In progress (--force, -f: from any status, assigned to me)
+//   st qa <id> [user]          Open/In progress -> QA, assigned to <user> (also: question, at_client)
+//   st close <id>              Open/In progress -> Closed (--force: skip the status check)
+//   st open <id> [user]        any status -> Open, assigned to <user> if given (--force: to me)
+//   st assign <id> [user]      assign to <user> only, status unchanged
+//
+// INTERACTIVE
+//   st -i, --interactive       pick a task, choose an action (show, log, comment, status), repeat
+//   On a terminal, anything left out (task id, user, comment text, log duration) is asked for:
+//   arrow-key lists with type-to-filter for tasks and people, short prompts for the rest.
+//   Esc cancels. Without a terminal these are strict usage errors, so scripts are unaffected.
+//
+// DATES   today, yesterday, -N (N days ago), YYYY-MM-DD
+// OTHER   st --help, -h this help · NO_COLOR=1 plain output · ST_DEBUG=1 stack traces on errors
+//         Task IDs are clickable links in terminals that support them.
 
 import { readFileSync, writeFileSync, existsSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -193,6 +219,7 @@ function parseArgs(argv) {
     else if (flag === '--json') opts.json = true;
     else if (flag === '--text') opts.text = true;
     else if (flag === '--miss') opts.miss = true;
+    else if (flag === '--fresh') opts.fresh = true;
     else if (flag === '--tasks' || flag === '-t') opts.tasks = true;
     else if (flag === '--force' || flag === '-f') opts.force = true;
     else if (flag === '--as') opts.as = value(flag, argv[++i]);
@@ -223,7 +250,14 @@ function parseArgs(argv) {
       (opts.range ??= []).push(a);
     }
     else if (opts.cmd === 'log') {
-      if (opts.noteWords) opts.noteWords.push(a); // once the note starts it runs to the end
+      if (opts.board) {
+        // st log leaderboard [year | date | range]: up to two words, checked by parseBoardRange().
+        // A dash followed by a digit is a date (-1, -7..today); other dashes are unknown options.
+        if ((!literal && /^-(?!\d)/.test(a)) || (opts.boardRange ??= []).length >= 2) die(`unknown argument: ${a}`);
+        opts.boardRange.push(a);
+      }
+      else if (opts.noteWords) opts.noteWords.push(a); // once the note starts it runs to the end
+      else if (!opts.id && !opts.date && a === 'leaderboard') opts.board = true; // a sub-mode, not a date
       else if (!opts.id && !opts.date && /^\d+$/.test(a)) opts.id = a; // st log <id> <duration> ...
       else if (!opts.id) {
         // st log [date]
@@ -260,6 +294,8 @@ function parseArgs(argv) {
     if (canAsk) opts.askLog = true;
     else die('usage: st-tasks log <id> <duration> ["note"] [date]   e.g. st-tasks log 123 1h30m "fixed the bug"');
   }
+  if (opts.board && (opts.miss || opts.as)) die('st-tasks log leaderboard takes only a year, a date or a range, and --json, --text, --fresh');
+  if (opts.fresh && !opts.board) die('--fresh only applies to st-tasks log leaderboard');
   if (opts.interactive) {
     if (opts.cmd !== 'list' || opts.json || opts.text || opts.miss || opts.all || opts.project || opts.status) die('interactive mode (-i) does not combine with a command or other options');
     if (!canAsk) die('interactive mode needs a terminal');
@@ -591,7 +627,8 @@ function parseDate(arg) {
   if (!arg || arg === 'today') return isoDate(0);
   if (arg === 'yesterday') return isoDate(-1);
   if (/^-\d+$/.test(arg)) return isoDate(Number(arg)); // e.g. -2 = two days ago
-  if (/^\d{4}-\d{2}-\d{2}$/.test(arg) && !isNaN(new Date(arg))) return arg;
+  // Round-trip the date: Date rolls impossible days over (2026-02-30 becomes 2 March), so they don't come back equal.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(arg) && fmtDate(dateOnly(arg)) === arg) return arg;
   die(`invalid date "${arg}" — use today, yesterday, -N (days ago) or YYYY-MM-DD`);
 }
 
@@ -889,6 +926,184 @@ async function weekReport(opts) {
       },
     })),
     { title: 'Total', align: 'right', get: (r) => bold(fmtHours(r.hours)) },
+  ]);
+}
+
+// The range of `st log leaderboard`: nothing is this year to date, `YYYY` a whole year (to today
+// for this one), one date word (today, yesterday, -N days ago, YYYY-MM-DD) that day, and two
+// dates — `a b` or `a..b`, either side optional — that range. A missing left side is 1 Jan of
+// this year, a missing right side today. `year` is set only in year mode.
+function parseBoardRange(words = []) {
+  const today = isoDate(0), thisYear = Number(today.slice(0, 4)), jan1 = `${thisYear}-01-01`;
+  const [first, second, ...rest] = words;
+  if (rest.length) die(`unknown argument: ${rest[0]}`);
+  const order = (a, b) => (a <= b ? { from: a, to: b } : { from: b, to: a });
+  let r;
+  if (!first) r = { from: jan1, to: today, year: thisYear };
+  else if (second) r = order(parseDate(first), parseDate(second));
+  else if (first.includes('..')) {
+    const [a, b] = first.split('..');
+    r = order(a ? parseDate(a) : jan1, b ? parseDate(b) : today);
+  } else if (/^\d{4}$/.test(first)) {
+    const y = Number(first);
+    if (y < 2000 || y > thisYear) die(`invalid year "${first}" — use a year from 2000 to ${thisYear}`);
+    r = { from: `${y}-01-01`, to: y === thisYear ? today : `${y}-12-31`, year: y };
+  } else r = order(parseDate(first), parseDate(first));
+  if (r.from > today) die(`${r.from} is in the future`);
+  return r;
+}
+
+// Everyone's hours from `from` to `to`, per user href: {name, hours, days}. A range of up to 500
+// entries (a day, a week) is one request. Larger ones are read by month: a year is ~20 pages of
+// 500 entries at ~8.5s each, and the server gets slower, not faster, with parallel requests, so
+// months are cached in LEADERBOARD_FILE with per-day totals (any sub-range can be summed) and
+// re-read only when their entry count changed (the API has no updated_at filter), plus the
+// current month always. An edit that keeps a month's count is missed until --fresh.
+const LEADERBOARD_FILE = join(ROOT, '.leaderboard.json');
+const LEADERBOARD_VERSION = 2;
+async function fetchTotals(from, to, fresh) {
+  const today = isoDate(0);
+  const filter = (a, b) => [{ spent_on: { operator: '<>d', values: [a, b] } }];
+  // Per-day hours per user, {date: {href: hours}}, and names, {href: name}.
+  const collect = (els, days, names) => {
+    for (const e of els) {
+      const href = e._links.user?.href;
+      if (!href) continue;
+      names[href] = cell(e._links.user.title) || '?';
+      const d = (days[e.spentOn] ??= {});
+      d[href] = (d[href] || 0) + hoursOf(e.hours);
+    }
+  };
+  // Sum the days inside [from, to]; `days` counts the dates a person logged time on.
+  const sum = (dayMaps, names) => {
+    const totals = new Map();
+    for (const days of dayMaps) {
+      for (const [date, byUser] of Object.entries(days)) {
+        if (date < from || date > to) continue;
+        for (const [href, h] of Object.entries(byUser)) {
+          if (!(h > 0)) continue;
+          const t = totals.get(href) || { name: names[href] || '?', hours: 0, days: 0 };
+          t.hours += h;
+          t.days++;
+          totals.set(href, t);
+        }
+      }
+    }
+    return totals;
+  };
+
+  loader.set('Counting time entries…');
+  const count = (await api('/time_entries', { filters: filter(from, to), pageSize: '1' })).total;
+  if (count <= 500) {
+    const days = {}, names = {};
+    if (count) collect((await api('/time_entries', { filters: filter(from, to), pageSize: '500', offset: '1' }))._embedded.elements, days, names);
+    return sum([days], names);
+  }
+
+  let cache = { version: LEADERBOARD_VERSION, base: BASE, months: {} };
+  if (!fresh) {
+    try {
+      const c = JSON.parse(readFileSync(LEADERBOARD_FILE, 'utf8'));
+      if (c.version === LEADERBOARD_VERSION && c.base === BASE && c.months) cache = c;
+    } catch {}
+  }
+  const save = () => { try { writeFileSync(LEADERBOARD_FILE, JSON.stringify(cache)); } catch {} };
+
+  // The whole months the range touches, so a cached month answers any part of it.
+  const months = [];
+  for (let y = Number(from.slice(0, 4)), m = Number(from.slice(5, 7)); ; m++) {
+    if (m > 12) { y++; m = 1; }
+    const key = `${y}-${String(m).padStart(2, '0')}`, start = `${key}-01`;
+    if (key > to.slice(0, 7)) break;
+    const end = fmtDate(new Date(y, m, 0)); // day 0 of the next month = this month's last day
+    months.push({ key, start, end, current: start <= today && today <= end });
+  }
+  loader.progress(0, months.length, 'Checking months for changes');
+  let checked = 0;
+  for (const m of months) {
+    m.count = (await api('/time_entries', { filters: filter(m.start, m.end), pageSize: '1' })).total;
+    loader.progress(++checked, months.length);
+  }
+
+  const stale = months.filter((m) => m.current || cache.months[m.key]?.count !== m.count);
+  const pages = stale.reduce((n, m) => n + Math.max(1, Math.ceil(m.count / 500)), 0);
+  let done = 0;
+  for (const m of stale) {
+    const label = `Reading ${dateOnly(m.start).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' })}`;
+    loader.progress(done, pages, label);
+    const days = {}, names = {};
+    let seen = 0;
+    for (let offset = 1; ; offset++) {
+      const page = await api('/time_entries', { filters: filter(m.start, m.end), pageSize: '500', offset: String(offset) });
+      const els = page._embedded.elements;
+      collect(els, days, names);
+      seen += els.length;
+      loader.progress(++done, Math.max(pages, done), label);
+      if (seen >= page.total || !els.length) break;
+    }
+    cache.months[m.key] = { count: m.count, names, days };
+    save(); // after every month, so an interrupted cold run keeps what it read
+  }
+
+  // Later months' names win (renames).
+  const names = Object.assign({}, ...months.map((m) => cache.months[m.key]?.names || {}));
+  return sum(months.map((m) => cache.months[m.key]?.days || {}), names);
+}
+
+// `st log leaderboard [year | date | range]`: hours logged per person, this year to date by default.
+async function leaderboard(opts) {
+  const { from, to, year } = parseBoardRange(opts.boardRange);
+  const oneDay = from === to;
+  const span = (d) => dateOnly(d).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+  loader.start(`Fetching time entries for ${oneDay ? from : `${from} → ${to}`}…`);
+  const me = await api('/users/me');
+  const totals = await fetchTotals(from, to, opts.fresh);
+  loader.stop();
+
+  const people = [...totals].map(([href, t]) => ({ id: Number(href.split('/').pop()), ...t }))
+    .filter((p) => p.hours > 0)
+    .sort((a, b) => b.hours - a.hours || a.name.localeCompare(b.name));
+  // Equal hours share a rank (1, 2, 2, 4), compared in minutes so float sums can't split a tie.
+  people.forEach((p, i) => { p.rank = i && Math.round(p.hours * 60) === Math.round(people[i - 1].hours * 60) ? people[i - 1].rank : i + 1; });
+  const total = people.reduce((s, p) => s + p.hours, 0);
+  const num = (h) => h.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  if (opts.json) {
+    return console.log(JSON.stringify({ ...(year && { year }), from, to, totalHours: total, people: people.map(({ rank, id, name, hours, days }) => ({ rank, id, name, hours, days })) }, null, 2));
+  }
+  const when = year ? `in ${year}` : from === isoDate(0) && oneDay ? 'today' : from === isoDate(-1) && oneDay ? 'yesterday'
+             : oneDay ? `on ${span(from)}` : `from ${span(from)} to ${span(to)}`;
+  if (!people.length) return console.log(`No time logged ${when}.`);
+
+  if (opts.text) {
+    // The shape people already paste into chat: "Jan 1, 2026 - Dec 3, 2026:" then "Name -> 1292.00 hours".
+    const us = (d) => dateOnly(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    return console.log(`${oneDay ? us(from) : `${us(from)} - ${us(to)}`}:\n\n` + people.map((p) => `${p.name} -> ${p.hours.toFixed(2)} hours`).join('\n'));
+  }
+
+  const title = year ? `${bold(`Leaderboard ${year}`)} · ${to === isoDate(0) ? 'year to date ' : ''}${dim(`(${span(from)} → ${span(to)})`)}`
+              : oneDay ? `${bold('Leaderboard')} · ${['today', 'yesterday'].includes(when) ? when + ' ' : ''}${dim(`(${span(from)})`)}`
+              : `${bold('Leaderboard')} · ${span(from)} → ${span(to)}`;
+  console.log(`${title} · ${bold(people.length)} ${people.length === 1 ? 'person' : 'people'} · ${bold(num(total) + 'h')} logged` + dim(' (entries visible to you)') + '\n');
+
+  // Bar scaled to the leader, 20 cells, in eighths.
+  const max = people[0].hours;
+  const bar = (h) => {
+    const eighths = Math.round((h / max) * 160);
+    return '█'.repeat(Math.floor(eighths / 8)) + (eighths % 8 ? ' ▏▎▍▌▋▊▉'[eighths % 8] : '');
+  };
+  const medals = ['🥇', '🥈', '🥉'];
+  const isMe = (p) => p.id === me.id;
+  table(people, [
+    { title: 'Rank', align: 'right', get: (p) => (tty && p.rank <= 3 ? `${medals[p.rank - 1]} ${p.rank}` : String(p.rank)) },
+    { title: 'Name', get: (p) => (isMe(p) ? bold(p.name) + ' ' + green('◀ you') : p.name) },
+    { title: 'Hours', align: 'right', get: (p) => (isMe(p) ? bold(num(p.hours) + 'h') : num(p.hours) + 'h') },
+    { title: '', get: (p) => (isMe(p) ? green(bar(p.hours)) : cyan(bar(p.hours))) },
+    // One day: Days is always 1 and Per day equals Hours.
+    ...(oneDay ? [] : [
+      { title: 'Days', align: 'right', get: (p) => String(p.days) },
+      { title: 'Per day', align: 'right', get: (p) => num(p.hours / p.days) + 'h' },
+    ]),
   ]);
 }
 
@@ -1241,11 +1456,13 @@ try {
     opts.message = message;
   }
   if (opts.cmd === 'help') {
-    console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 28).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
+    // The help is the comment block at the top of this file, up to the first line that isn't a comment.
+    const lines = readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1);
+    console.log(lines.slice(0, lines.findIndex((l) => !l.startsWith('//'))).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
   } else if (opts.cmd === 'week') {
     await weekReport(opts);
   } else if (opts.cmd === 'log') {
-    await (opts.id ? logTime(opts) : worklog(opts));
+    await (opts.board ? leaderboard(opts) : opts.id ? logTime(opts) : worklog(opts));
   } else if (opts.cmd === 'comment') {
     await comment(opts.id, opts.message);
   } else if (Object.hasOwn(STATUS_CMDS, opts.cmd)) {

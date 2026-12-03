@@ -52,6 +52,7 @@ If you skip `npm link`, run the script directly with `./st-tasks.js` or `node st
 | `st log [date]` | Show the time you logged on a day |
 | `st log --miss` | Find tasks you worked on but didn't log time for |
 | `st week [range]` | Time logged per project per day over a week or any date range |
+| `st log leaderboard [year \| date \| range]` | Hours logged per person: this year to date, a past year, a day or a date range |
 | `st log <id> <duration> ["note"]` | Log time on a task |
 | `st comment <id> "text"` | Post a comment on a task |
 | `st start <id>` | Move a task from Open to In progress (`--force`: from any status, and assign it to you) |
@@ -147,6 +148,34 @@ Working on:
 ```
 
 If nothing was logged, it prints `No time logged on <date>.`
+
+### `st log leaderboard [year | date | range]`: hours per person
+
+Ranks everyone by the hours they logged. Without an argument it covers 1 January to today. Each row shows the rank (medals for the top 3), the name, the hours, a bar scaled to the leader, the number of days with time logged and hours per day logged. For a single day the last two columns are left out. Your row is marked `◀ you`. Only entries your account can see are counted.
+
+```sh
+st log leaderboard                         # this year, to date
+st log leaderboard 2025                    # all of 2025
+st log leaderboard today                   # one day: today, yesterday, -N (days ago) or YYYY-MM-DD
+st log leaderboard 2026-11-02..2026-11-13  # a range (also written as two words, in either order)
+st log leaderboard 2026-11-01..            # from a date to today
+st log leaderboard ..2026-03-31            # from 1 January to a date
+st log leaderboard -7..today               # the last week
+st log leaderboard --text                  # plain list to paste into chat
+st log leaderboard --json
+st log leaderboard --fresh                 # ignore the cache and re-read the months
+```
+
+`--text` prints:
+
+```
+Jan 1, 2026 - Dec 3, 2026:
+
+Jane Doe -> 1292.00 hours
+John Roe -> 1261.50 hours
+```
+
+A day or a short range with up to 500 entries takes one request, about 2 seconds. Longer ranges are read by month, because OpenProject returns at most 500 entries per page, and a year has about 20 pages. The first run that touches a year's months takes about 3 minutes. The months are then cached in `.leaderboard.json` with daily totals, so later runs, for any range inside them, take a few seconds: they re-read only the current month and any month whose number of entries changed. An edit that changes an old entry's hours without adding or removing one isn't picked up until you run with `--fresh`.
 
 ### `st week [range]`: time per project per day
 
