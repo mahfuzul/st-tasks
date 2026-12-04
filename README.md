@@ -15,7 +15,7 @@ It is a single Node.js script with no dependencies and talks to the OpenProject 
 - **Missing time finder:** `st log --miss` lists tasks you commented on or moved to a new status but haven't logged time for.
 - **Write from the terminal:** `st comment`, `st log <id> 1h30m` and status shortcuts like `st start`, `st qa` and `st close`.
 - **Interactive when you want it:** leave out a task id, user, comment text or log duration and pick from arrow-key lists with type-to-filter instead of memorizing ids and names (terminal only).
-- **Update notice:** tells you when a `git pull` is available.
+- **Update notice:** tells you when an update is available; run `st update` to pull it.
 - **Script-friendly:** `--json` output, no colors or truncation when piped, and no dependencies.
 
 ## Requirements
@@ -61,6 +61,7 @@ If you skip `npm link`, run the script directly with `./st-tasks.js` or `node st
 | `st open <id> [user]` | Move a task to Open, and assign it to `<user>` if given (`--force`: to you) |
 | `st assign <id> [user]` | Assign a task to `<user>` and nothing else; asks for the name if you leave it out |
 | `st -i` | Pick a task, choose an action (show, log, comment, status), repeat; Esc leaves the list |
+| `st update` | Pull the latest st-tasks (`git pull --ff-only` in its install folder) |
 | `st --help` | Print a short usage summary |
 
 The examples use `st`. After `npm link`, `st-tasks` and `st-task` work too: all three run the same script and take the same arguments. To remove an alias, delete it from `bin` in `package.json` and run `npm link` again.
@@ -301,7 +302,7 @@ st --help
 When the repository has commits you haven't pulled, the tool prints this to stderr after the output:
 
 ```
-Update available (2 new commits). Run: git -C /path/to/st-tasks pull
+Update available (2 new commits). To update, run: st update
 ```
 
 It compares against the last fetched state, and a background `git fetch` refreshes that at most every 6 hours, so it never slows a command down. The notice shows one run after a new commit lands. It's skipped when output is piped, with `--json` / `--text`, with `NO_COLOR` set, or if the checkout has no upstream branch.
