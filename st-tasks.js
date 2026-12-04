@@ -49,6 +49,9 @@
 //   arrow-key lists with type-to-filter for tasks and people, short prompts for the rest.
 //   Esc cancels. Without a terminal these are strict usage errors, so scripts are unaffected.
 //
+// UPDATE
+//   st update                  pull the latest st-tasks (git pull --ff-only in the folder it is installed in)
+//
 // DATES   today, yesterday, -N (N days ago), YYYY-MM-DD
 // OTHER   st --help, -h this help · NO_COLOR=1 plain output · ST_DEBUG=1 stack traces on errors
 //         Task IDs are clickable links in terminals that support them.
@@ -67,7 +70,7 @@ const CACHE_FILE = join(ROOT, '.cache.json');
 if (existsSync(join(ROOT, '.env'))) process.loadEnvFile(join(ROOT, '.env'));
 const BASE = (process.env.OPENPROJECT_URL || 'https://projects.sourcetop.com').replace(/\/$/, '');
 const TOKEN = process.env.OPENPROJECT_TOKEN;
-if (!TOKEN) die('OPENPROJECT_TOKEN is not set (see .env.example).');
+if (!TOKEN && process.argv[2] !== 'update') die('OPENPROJECT_TOKEN is not set (see .env.example).'); // `st update` needs no token
 
 const tty = process.stdout.isTTY && !process.env.NO_COLOR;
 const c = (code) => (s) => (tty ? `\x1b[${code}m${s}\x1b[0m` : String(s));
@@ -229,9 +232,9 @@ function parseArgs(argv) {
     else if (opts.cmd === 'list') {
       // Only the first word picks the command. Later words are that command's arguments and can
       // never switch to another one, so a note like "close 456" can't run `st close 456`.
-      if (!['show', 'comment', 'log', 'week'].includes(a) && !Object.hasOwn(STATUS_CMDS, a)) die(`unknown argument: ${a}`);
+      if (!['show', 'comment', 'log', 'week', 'update'].includes(a) && !Object.hasOwn(STATUS_CMDS, a)) die(`unknown argument: ${a}`);
       opts.cmd = a;
-      if (a !== 'log' && a !== 'week') opts.id = argv[++i];
+      if (a !== 'log' && a !== 'week' && a !== 'update') opts.id = argv[++i];
       if (a === 'comment') {
         // Everything after the id is the comment, so it may contain dashes and unquoted words.
         opts.message = argv.slice(i + 1).join(' ').trim();
@@ -239,6 +242,7 @@ function parseArgs(argv) {
       }
     }
     else if (opts.cmd === 'help') continue;
+    else if (opts.cmd === 'update') die(`st update takes no arguments (got: ${a})`);
     else if (Object.hasOwn(STATUS_CMDS, opts.cmd)) {
       if (!literal && a.startsWith('-')) die(`unknown argument: ${a}`);
       (opts.who ??= []).push(a); // the person's name, even if a word in it is also a command
@@ -1430,7 +1434,7 @@ function updateNotice() {
   if (!process.stderr.isTTY || process.env.NO_COLOR || !existsSync(join(ROOT, '.git'))) return;
   try {
     const behind = Number(execFileSync('git', ['-C', ROOT, 'rev-list', '--count', 'HEAD..@{u}'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
-    if (behind > 0) console.error('\n' + yellow(`Update available (${behind} new commit${behind === 1 ? '' : 's'}). Run: git -C ${ROOT} pull`));
+    if (behind > 0) console.error('\n' + yellow(`Update available (${behind} new commit${behind === 1 ? '' : 's'}). To update, run: st update`));
   } catch {}
   let age = Infinity;
   try { age = Date.now() - statSync(join(ROOT, '.git', 'FETCH_HEAD')).mtimeMs; } catch {}
@@ -1438,6 +1442,18 @@ function updateNotice() {
     const git = spawn('git', ['-C', ROOT, 'fetch', '--quiet'], { detached: true, stdio: 'ignore', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
     git.on('error', () => {});
     git.unref();
+  }
+}
+
+// st update: fast-forward the clone this script runs from. --ff-only never creates a merge commit
+// or touches local edits; if it can't fast-forward, git says why and nothing is changed.
+function update() {
+  if (!existsSync(join(ROOT, '.git'))) die(`st-tasks at ${ROOT} is not a git clone, so it can't update itself.`);
+  console.log(`Updating st-tasks in ${ROOT} ...`);
+  try {
+    execFileSync('git', ['-C', ROOT, 'pull', '--ff-only'], { stdio: 'inherit', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+  } catch (e) {
+    die(e.code === 'ENOENT' ? 'git is not installed.' : `git pull failed (see above). Fix it in ${ROOT}, e.g. commit or stash local changes, then run st update again.`);
   }
 }
 
@@ -1459,6 +1475,8 @@ try {
     // The help is the comment block at the top of this file, up to the first line that isn't a comment.
     const lines = readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1);
     console.log(lines.slice(0, lines.findIndex((l) => !l.startsWith('//'))).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
+  } else if (opts.cmd === 'update') {
+    update();
   } else if (opts.cmd === 'week') {
     await weekReport(opts);
   } else if (opts.cmd === 'log') {
@@ -1479,4 +1497,4 @@ try {
   if (process.env.ST_DEBUG) console.error(e?.stack);
   die(e?.message || String(e));
 }
-if (opts.cmd !== 'help' && !opts.json && !opts.text) updateNotice();
+if (opts.cmd !== 'help' && opts.cmd !== 'update' && !opts.json && !opts.text) updateNotice();
