@@ -59,7 +59,7 @@
 import { readFileSync, writeFileSync, existsSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline/promises';
 import { emitKeypressEvents } from 'node:readline';
 
@@ -1450,10 +1450,12 @@ function updateNotice() {
 function update() {
   if (!existsSync(join(ROOT, '.git'))) die(`st-tasks at ${ROOT} is not a git clone, so it can't update itself.`);
   console.log(`Updating st-tasks in ${ROOT} ...`);
-  try {
-    execFileSync('git', ['-C', ROOT, 'pull', '--ff-only'], { stdio: 'inherit', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
-  } catch (e) {
-    die(e.code === 'ENOENT' ? 'git is not installed.' : `git pull failed (see above). Fix it in ${ROOT}, e.g. commit or stash local changes, then run st update again.`);
+  // git's output carries upstream-controlled text (branch, file names), so it goes through safe().
+  const run = spawnSync('git', ['-C', ROOT, 'pull', '--ff-only'], { encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+  const out = safe(`${run.stdout || ''}${run.stderr || ''}`).trimEnd();
+  if (out) console.log(out);
+  if (run.error || run.status !== 0) {
+    die(run.error?.code === 'ENOENT' ? 'git is not installed.' : `git pull failed (see above). Fix it in ${ROOT}, e.g. commit or stash local changes, then run st update again.`);
   }
 }
 
