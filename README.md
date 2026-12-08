@@ -56,7 +56,7 @@ If you skip `npm link`, run the script directly with `./st-tasks.js` or `node st
 | `st log <id> <duration> ["note"]` | Log time on a task |
 | `st comment <id> "text"` | Post a comment on a task |
 | `st start <id>` | Move a task from Open to In progress (`--force`: from any status, and assign it to you) |
-| `st qa <id> [user]` | Move a task to QA and assign it to `<user>`, which it asks for if you leave it out (also `question`, `at_client`) |
+| `st qa <id> [user\|-]` | Move a task to QA, assigning it to `<user>` if given, or clearing the assignee with `-` (also `question`, `at_client`) |
 | `st close <id>` | Move a task to Closed |
 | `st open <id> [user]` | Move a task to Open, and assign it to `<user>` if given (`--force`: to you) |
 | `st assign <id> [user]` | Assign a task to `<user>` and nothing else; asks for the name if you leave it out |
@@ -71,7 +71,7 @@ The examples use `st`. After `npm link`, `st-tasks` and `st-task` work too: all 
 On a terminal, any argument you leave out is asked for instead of erroring:
 
 - `st show`, `st comment`, `st start`, `st qa`, `st close`, … without an `<id>` open a **task picker**: your open tasks in an arrow-key list. Type to filter by id, subject, project or status, `↑`/`↓` to move, `Enter` to pick, `Esc` to cancel. Typing digits that match nothing offers to use that task id directly. `st open` includes closed tasks, since you usually reopen one.
-- `st qa`, `st question`, `st at_client` and `st assign` ask for the person from the project's assignable roster with the same type-to-filter list — no more guessing how a name is spelled.
+- `st assign` asks for the person from the project's assignable roster with the same type-to-filter list — no more guessing how a name is spelled.
 - `st comment <id>` without a text prompts for the comment.
 - `st log <id>` without a duration asks for the time, the date (today by default), an optional note and the activity, with your usual activity preselected.
 
@@ -248,9 +248,9 @@ Everything after the ID is the comment, even words like `close` or `--json`, and
 | Command | Moves the task to | Assigns it |
 | --- | --- | --- |
 | `st start <id>` | In progress (from Open) | you, with `--force` |
-| `st qa <id> <user>` | QA | `<user>` |
-| `st question <id> <user>` | Question | `<user>` |
-| `st at_client <id> <user>` | At Client | `<user>` |
+| `st qa <id> [user]` | QA | `<user>` if given |
+| `st question <id> [user]` | Question | `<user>` if given |
+| `st at_client <id> [user]` | At Client | `<user>` if given |
 | `st close <id>` | Closed | |
 | `st open <id> [user]` | Open (from any status) | `<user>` if given, you with `--force` |
 | `st assign <id> <user>` | (unchanged) | `<user>` |
@@ -259,9 +259,9 @@ They only apply to tasks in the expected status: `start` to Open tasks, `qa`, `q
 
 `--force` is also how you take a task back. `st start <id> --force` moves it to In progress from any status (for example when it comes back from QA) and assigns it to you, and `st open <id> --force` does the same with Open. `st assign <id> <user>` only changes the assignee, whatever the status.
 
-If you leave out `<user>` for `qa`, `question`, `at_client` or `assign`, the command shows the people the task can be assigned to in an arrow-key list once it has checked the task: type to filter, `Enter` to pick, `Esc` to cancel with nothing changed. When the input isn't a terminal, for example in a script, it prints the usage message instead of asking.
+`<user>` is optional for `qa`, `question` and `at_client`: without it only the status changes and the assignee stays. A lone `-` means **no assignee**: `st qa 20897 -` moves the task to QA and clears the assignee (`-` also works with `open` and `assign`, e.g. `st assign 20897 -`; put `--` first to search for a person literally named `-`). If you leave it out for `assign`, the command shows the people the task can be assigned to in an arrow-key list once it has checked the task: type to filter, `Enter` to pick, `Esc` to cancel with nothing changed. When the input isn't a terminal, for example in a script, it prints the usage message instead of asking.
 
-`<user>` is matched against the people who can be assigned to that task: a part of the name is enough (`st qa 20897 foysal`), and if it matches nobody or more than one person, nothing changes. `st open 20897` without a user or `--force` only changes the status and leaves the assignee alone. Each command prints the change, for example `#20897 In progress → QA, assigned to Abu Foysal`. The IDs in the output are clickable links to the task in the browser.
+`<user>` is matched against the people who can be assigned to that task: a part of the name is enough (`st qa 20897 foysal`), and if it matches nobody or more than one person, nothing changes. `st open 20897` (or `st qa 20897`) without a user only changes the status and leaves the assignee alone. Each command prints the change, for example `#20897 In progress → QA, assigned to Abu Foysal`. The IDs in the output are clickable links to the task in the browser.
 
 ### `st log --miss`: find missing log time
 
