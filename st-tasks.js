@@ -38,10 +38,10 @@
 //                                                 that starts with a dash
 //   st comment <id> "text"     post a comment on a task
 //   st start <id>              Open -> In progress (--force, -f: from any status, assigned to me)
-//   st qa <id> [user]          Open/In progress -> QA, assigned to <user> (also: question, at_client)
+//   st qa <id> [user|-]        Open/In progress -> QA, assigned to <user>, or unassigned with - (also: question, at_client)
 //   st close <id>              Open/In progress -> Closed (--force: skip the status check)
-//   st open <id> [user]        any status -> Open, assigned to <user> if given (--force: to me)
-//   st assign <id> [user]      assign to <user> only, status unchanged
+//   st open <id> [user|-]      any status -> Open, assigned to <user> if given, - = no assignee (--force: to me)
+//   st assign <id> [user|-]    assign to <user> only (- = no assignee), status unchanged
 //
 // INTERACTIVE
 //   st -i, --interactive       pick a task, choose an action (show, log, comment, status), repeat
@@ -197,13 +197,13 @@ async function api(path, params, init = {}) {
   }
 }
 
-// Status shortcuts: `st qa 123 alex` moves a task from one of `from` to `to` (and assigns it when `user`).
+// Status shortcuts: `st qa 123 alex` moves a task from one of `from` to `to` (and assigns it when a user is given).
 // `takeOver`: with --force the task is assigned to me. `to: null` only changes the assignee.
 const STATUS_CMDS = {
   start: { to: 'In progress', from: ['Open'], takeOver: true },
-  qa: { to: 'QA', from: ['Open', 'In progress'], user: 'required' },
-  question: { to: 'Question', from: ['Open', 'In progress'], user: 'required' },
-  at_client: { to: 'At Client', from: ['Open', 'In progress'], user: 'required' },
+  qa: { to: 'QA', from: ['Open', 'In progress'], user: 'optional' },
+  question: { to: 'Question', from: ['Open', 'In progress'], user: 'optional' },
+  at_client: { to: 'At Client', from: ['Open', 'In progress'], user: 'optional' },
   close: { to: 'Closed', from: ['Open', 'In progress'] },
   open: { to: 'Open', user: 'optional', takeOver: true }, // from any status
   assign: { to: null, user: 'required' }, // assignee only, status untouched
@@ -244,7 +244,9 @@ function parseArgs(argv) {
     else if (opts.cmd === 'help') continue;
     else if (opts.cmd === 'update') die(`st update takes no arguments (got: ${a})`);
     else if (Object.hasOwn(STATUS_CMDS, opts.cmd)) {
+      if (!literal && a === '-' && STATUS_CMDS[opts.cmd].user && !opts.who) { opts.unassign = true; continue; } // `-` = no assignee
       if (!literal && a.startsWith('-')) die(`unknown argument: ${a}`);
+      if (opts.unassign) die(`"-" (no assignee) can't be combined with a name: ${a}`);
       (opts.who ??= []).push(a); // the person's name, even if a word in it is also a command
     }
     else if (opts.cmd === 'week') {
@@ -288,7 +290,7 @@ function parseArgs(argv) {
     if (canAsk) opts.askMessage = true;
     else die('usage: st-tasks comment <id> "text"');
   }
-  if (spec?.user === 'required' && !opts.who) {
+  if (spec?.user === 'required' && !opts.who && !opts.unassign) {
     // On a terminal, pick the person once the task has been checked; otherwise there is nobody to ask.
     if (!canAsk) die(`usage: st-tasks ${opts.cmd} <id> <user>`);
     opts.askWho = true;
@@ -1342,15 +1344,15 @@ async function changeStatus(opts) {
     if (!hits.length) die(`Nobody who can be assigned to task #${id} matches "${query}".`);
     if (hits.length > 1) die(`"${query}" matches ${hits.length} people: ${hits.slice(0, 8).map((u) => cell(u.name)).join(', ')}${hits.length > 8 ? ', …' : ''}. Be more specific.`);
     who = hits[0];
-  } else if (spec.takeOver && opts.force) who = await api('/users/me'); // taking a task back
+  } else if (spec.takeOver && opts.force && !opts.unassign) who = await api('/users/me'); // taking a task back
 
   await api(`/work_packages/${id}`, {}, {
     method: 'PATCH',
-    body: { lockVersion: w.lockVersion, _links: { ...(target && { status: { href: target._links.self.href } }), ...(who && { assignee: { href: who._links.self.href } }) } },
+    body: { lockVersion: w.lockVersion, _links: { ...(target && { status: { href: target._links.self.href } }), ...((who || opts.unassign) && { assignee: { href: who ? who._links.self.href : null } }) } },
   });
   loader.stop();
   const to = target ? cell(target.name) : from;
-  const assigned = who ? `assigned to ${bold(cell(who.name))}` : '';
+  const assigned = who ? `assigned to ${bold(cell(who.name))}` : opts.unassign ? 'no assignee' : '';
   console.log(`${wpLink(id)} ${target ? `${statusColor(from)(from)} → ${statusColor(to)(to)}${assigned ? ', ' : ''}` : `${statusColor(from)(from)}, `}${assigned}`);
 }
 
@@ -1386,7 +1388,7 @@ async function interactiveTask(id, subject) {
         if (text) await comment(id, text);
       } else {
         // changeStatus() asks for the person itself, after its status guard, so a refused task never asks.
-        await changeStatus({ cmd: action, id, askWho: STATUS_CMDS[action].user === 'required' });
+        await changeStatus({ cmd: action, id, askWho: !!STATUS_CMDS[action].user && action !== 'open' });
         console.log();
         return; // status changed: back to a freshly fetched task list
       }
